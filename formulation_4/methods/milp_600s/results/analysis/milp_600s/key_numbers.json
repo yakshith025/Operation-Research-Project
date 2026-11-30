@@ -1,0 +1,17 @@
+{
+ "run_id": "milp_600s",
+ "runs": 560,
+ "valid_plans": 475,
+ "status_counts": {
+  "optimal": 292,
+  "infeasible": 51,
+  "time_limit": 183,
+  "time_limit_no_plan": 34
+ },
+ "EVs_in_valid_plans": 23890,
+ "mean_Z_Rs": 43991.6,
+ "share_van_personal_%": 20.0,
+ "mean_customer_cost_personal_Rs": 662.25,
+ "share_van_commercial_%": 0.6,
+ "mean_customer_cost_commercial_Rs": 580.97
+}
