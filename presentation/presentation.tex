@@ -26,7 +26,7 @@
 \usepackage{booktabs,array,tabularx}
 \usepackage{graphicx}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,calc}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,fit}
 
 % ---------- Project colours (match the written reports) ----------
 \definecolor{headblue}{RGB}{38,70,120}        % primary
@@ -252,7 +252,7 @@
 
 % ---------- Constraints ----------
 \begin{frame}{Constraints (complete model, every size)}
-  {\footnotesize
+  \relax{\footnotesize
   \begin{columns}[T]
     \begin{column}{0.5\textwidth}
       \textbf{Assignment}
@@ -285,42 +285,102 @@
 \section{Reinforcement-learning method}
 %=====================================================================
 
-% ---------- RL representation + masking ----------
+% ---------- RL working: flowchart only ----------
 \begin{frame}{RL: build the plan as a sequence of decisions}
   \centering
-  \begin{tikzpicture}[font=\scriptsize,>={Stealth[length=1.6mm]},
-    b/.style={draw,rounded corners,align=center,minimum height=0.82cm,inner sep=3pt}]
-    \node[b,fill=accent!14](inst){instance\\{\tiny EVs, FCS, vans, $(s_i,\theta_i)$}};
-    \node[b,fill=headblue!12,right=5mm of inst](enc){attention\\encoder};
-    \node[b,fill=accent3!16,right=5mm of enc](dec){two-step decoder\\{\tiny pick EV $\to$ gun/van}};
-    \node[b,fill=accent!22,right=5mm of dec](sim){simulator\\{\tiny earliest start, masks}};
-    \node[b,fill=accent2!18,right=5mm of sim](rew){reward\\$-\Delta Z$};
-    \draw[->](inst)--(enc);\draw[->](enc)--(dec);\draw[->](dec)--(sim);\draw[->](sim)--(rew);
-    \draw[->](sim.south) to[out=-90,in=-90] node[below,font=\tiny]{until all EVs placed}(dec.south);
+  \begin{tikzpicture}[font=\footnotesize,>={Stealth[length=2.4mm]},
+    node distance=4mm,
+    se/.style={draw,rounded corners=10pt,fill=accent!15,align=center,minimum height=0.72cm,minimum width=5.6cm,inner sep=3pt},
+    pr/.style={draw,rounded corners=3pt,fill=headblue!10,align=center,minimum height=0.72cm,minimum width=6.4cm,inner sep=3pt},
+    dc/.style={draw,diamond,aspect=2.8,fill=accent3!16,align=center,inner sep=1pt}]
+    \node[se] (inst) {Instance:\ EVs,\ stations,\ vans};
+    \node[pr,below=of inst] (enc) {\textbf{Attention encoder}\ $\to$\ node embeddings};
+    \node[pr,below=of enc] (dec) {\textbf{Decoder}:\ pick EV\ $i$\ $\to$\ gun\,/\,van\ \ (masked)};
+    \node[pr,below=of dec] (sim) {\textbf{Simulator}:\ earliest feasible start;\ reward\ $-\Delta Z$};
+    \node[dc,below=of sim] (all) {all EVs\\placed?};
+    \node[se,below=of all,fill=accent2!18] (plan) {Feasible \textbf{plan}\quad(cost $Z$,\ return $-Z$)};
+    \draw[->] (inst)--(enc);
+    \draw[->] (enc)--(dec);
+    \draw[->] (dec)--(sim);
+    \draw[->] (sim)--(all);
+    \draw[->] (all)-- node[right,font=\scriptsize]{yes} (plan);
+    \draw[->] (all.east) -- ++(2.4,0) |- node[pos=0.25,right,font=\scriptsize]{no} (dec.east);
   \end{tikzpicture}
-  \vspace{3pt}
-  {\footnotesize
+\end{frame}
+
+% ---------- Attention encoder: mathematics ----------
+\begin{frame}{The attention encoder: mathematics}
   \begin{columns}[T]
-    \begin{column}{0.5\textwidth}
-      \textbf{State} $s_t$: unserved EVs; each gun's free time $a_g$; each van's position $\ell_m$, free time $a_m$, battery $b_m$, seats $\kappa_m$.\\[3pt]
-      \textbf{Action} $(i,k)$: pick EV $i$, then resource $k$; the simulator schedules it at its \emph{earliest feasible} start.
+    \begin{column}{0.40\textwidth}
+      \centering
+      \begin{tikzpicture}[font=\scriptsize,>={Stealth[length=1.8mm]},node distance=3.4mm,
+        io/.style={draw,rounded corners=8pt,fill=accent!15,align=center,minimum width=3.3cm,minimum height=0.62cm,inner sep=2pt},
+        pr/.style={draw,rounded corners=2pt,fill=headblue!10,align=center,minimum width=3.3cm,minimum height=0.58cm,inner sep=2pt}]
+        \node[io] (x) {node features $x_v$\\{\tiny EV / station / depot}};
+        \node[pr,below=of x] (emb) {linear embed\ $Wx_v+b$};
+        \node[pr,below=of emb] (mha) {self-attention\ $+$\ Add \& Norm};
+        \node[pr,below=of mha] (ff) {feed-forward\ $+$\ Add \& Norm};
+        \node[io,below=of ff] (out) {embeddings\ $h_i,h_f,h_0$};
+        \draw[->] (x)--(emb); \draw[->] (emb)--(mha); \draw[->] (mha)--(ff); \draw[->] (ff)--(out);
+        \node[draw=accent3,dashed,rounded corners,fit=(mha)(ff),inner sep=3pt] (blk) {};
+        \node[font=\scriptsize,text=accent3,right=1pt of blk] {$\times 3$};
+      \end{tikzpicture}
     \end{column}
-    \begin{column}{0.5\textwidth}
-      \textbf{Mask} forbids any infeasible move:
-      \begin{itemize}
-        \item gun: in range, $q^{\mathrm F}\le W_i$, finish $\le T$
-        \item van: seats left, battery enough, back by $T$
-      \end{itemize}
-      $\Rightarrow$ every finished episode is a \textbf{feasible plan}.
+    \begin{column}{0.60\textwidth}
+      {\footnotesize
+      \textbf{Input embedding} (per node type)
+      \[ h_v^{(0)}=W^{\mathrm{type}}x_v+b \]
+      \textbf{Self-attention}, head $j$ \ ($d_k=d/8=16$)
+      \[ \alpha^{j}_{vu}=\operatorname*{softmax}_{u}\frac{(W^{Q}_jh_v)^{\!\top}(W^{K}_jh_u)}{\sqrt{d_k}} \]
+      \[ \mathrm{head}_j(v)=\textstyle\sum_u\alpha^{j}_{vu}\,W^{V}_jh_u,\quad
+         \mathrm{MHA}(h_v)=W^{O}\!\big[\mathrm{head}_1;\dots;\mathrm{head}_8\big] \]
+      \textbf{Encoder layer} (residual, pre-norm $\mathrm{LN}$)
+      \[ \hat h_v=h_v+\mathrm{MHA}\big(\mathrm{LN}(h_v)\big),\quad
+         h'_v=\hat h_v+\mathrm{FF}\big(\mathrm{LN}(\hat h_v)\big) \]
+      Every node attends to every other $\Rightarrow$ each embedding carries the whole instance; permutation-equivariant $\Rightarrow$ one network for any $n$.\ \ ($d{=}128$, 8 heads, 3 layers, $\mathrm{FF}:128\!\to\!512\!\to\!128$.)}
     \end{column}
-  \end{columns}}
+  \end{columns}
   \vspace{2pt}
-  \refline{Encoder: Kool et al.\ 2019. \quad Two-step decoder: Li et al.\ 2021.}
+  \refline{Encoder after Kool, van Hoof \& Welling 2019 (Transformer: Vaswani et al.\ 2017).}
+\end{frame}
+
+% ---------- Two-step decoder: mathematics ----------
+\begin{frame}{The two-step decoder: mathematics}
+  \footnotesize
+  {\scriptsize\textbf{Inputs:} cached $h_i,\,h^{\mathrm{st}}_f,\,h_{\mathrm{dep}}$; live state $g_{\mathrm{state}}$ (4), $\varphi_i$ (7), $s_k$ (6), $\mathrm{pair}_{ik}$ (6, incl.\ exact $\Delta Z$), feasibility masks. \ $W_\ast$ learned, $d{=}128$, $d_k{=}d/8$, clip $C{=}10$.\par}
+  \vspace{3pt}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{headblue}Step 1 --- pick the EV}\\[3pt]
+      \textit{mean of open EVs:}\ $\mathrm{mean}=\tfrac{1}{|\mathrm{open}|}\textstyle\sum_{j\in\mathrm{open}}h_j$\\[3pt]
+      \textit{context query:}\\[0pt]
+      $q=W_{\mathrm{ctx}}[\mathrm{mean};h_{\mathrm{dep}};g_{\mathrm{state}}]+b_{\mathrm{ctx}}$\\[3pt]
+      \textit{glimpse} (attend over open EVs):\\[0pt]
+      $a_j=(W_Qq)\!\cdot\!(W_Kh_j)/\sqrt{d_k},\ w_j=\mathrm{softmax}_j(a_j)$\\[1pt]
+      $g=W_O\textstyle\sum_j w_j(W_Vh_j)$\\[3pt]
+      \textit{score:}\ $u_i=(W_{\mathrm{evk}}h_i)\!\cdot\! g/\sqrt{d}+\mathrm{MLP}_\varphi(\varphi_i)$\\[3pt]
+      \textit{choose:}\ $\mathrm{logit}_i=C\tanh(u_i)$ {\scriptsize($-\infty$ illegal)}\\[1pt]
+      $\pi(i)=\mathrm{softmax}(\mathrm{logit})\ \Rightarrow\ $pick EV $i$
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \textbf{\color{headblue}Step 2 --- pick the resource for $i$}\\[3pt]
+      \textit{resource query:}\ $q'=W_{\mathrm{resq}}[h_i;g]+b_{\mathrm{resq}}$\\[3pt]
+      \textit{key} (gun: station; van: node):\\[0pt]
+      $\mathrm{key}_k=W_{\mathrm{rk}}h^{\mathrm{base}}_k+W_{\{\mathrm{gun},\mathrm{van}\}}s_k$\\[3pt]
+      \textit{score:}\ $v_k=\mathrm{key}_k\!\cdot\! q'/\sqrt{d}+\mathrm{MLP}_{\mathrm{pair}}(\mathrm{pair}_{ik})$\\[3pt]
+      \textit{choose:}\ $\mathrm{logit}_k=C\tanh(v_k)$ {\scriptsize($-\infty$ illegal)}\\[1pt]
+      $\pi(k\mid i)=\mathrm{softmax}(\mathrm{logit})\ \Rightarrow\ $pick $k$\\[4pt]
+      \textbf{\color{headblue}Join \& rollout}\\[2pt]
+      $\log\pi(\mathrm{action})=\log\pi(i)+\log\pi(k\mid i)$\\[2pt]
+      $\log\pi(\mathrm{plan})=\textstyle\sum_{\mathrm{steps}}\big[\log\pi(i)+\log\pi(k\mid i)\big]$
+    \end{column}
+  \end{columns}
+  \refline{Glimpse/pointer decoder: Kool et al.\ 2019. \quad Two-step (EV\,$\to$\,resource): Li et al.\ 2021.}
 \end{frame}
 
 % ---------- Reward ----------
 \begin{frame}{Reward $=$ the cost itself}
-  {\footnotesize
+  \relax{\footnotesize
   Reward of placing EV $i$ at resource $k$:\ \ $\boxed{\,r_t=-\Delta Z(i,k)\,}$\ \ (no discount).
   \begin{align*}
     \Delta Z(i,g)&=\underbrace{\mu_i c^{\mathrm{EV}}d_{if}}_{Z_1}+\underbrace{\pi^{\mathrm F}E_i}_{Z_4}+\underbrace{\mu_i p^{\mathrm F}E_i}_{Z_5}+\underbrace{c^{\mathrm D}_i t_{if}+c^{\mathrm Q}_i q^{\mathrm F}_i+c^{\mathrm C}_i\tau^{\mathrm F}_i}_{Z_6} &&\text{(gun)}\\[-1pt]
@@ -358,7 +418,7 @@
 
 % ---------- Training algorithm ----------
 \begin{frame}{Training: REINFORCE with a shared baseline}
-  {\footnotesize
+  \relax{\footnotesize
   \begin{block}{Per epoch}
     \begin{flushleft}
     sample $B{=}32$ random instances (one size $n$); run the encoder once each\\
@@ -378,7 +438,7 @@
 
 % ---------- Worked example ----------
 \begin{frame}{One episode, step by step (EV-C101, first $n=8$)}
-  {\footnotesize Instance: $T=1236$\,min, 12 stations $\times$ 2 guns, 5 vans, typical cost $\sigma=916.8$\,Rs.}
+  \relax{\footnotesize Instance: $T=1236$\,min, 12 stations $\times$ 2 guns, 5 vans, typical cost $\sigma=916.8$\,Rs.}
   \vspace{3pt}
   {\footnotesize
   \begin{itemize}
@@ -489,7 +549,7 @@
 
 % ---------- Summary ----------
 \begin{frame}{Summary}
-  {\footnotesize
+  \relax{\footnotesize
   \begin{itemize}
     \item \textbf{What we built}: one optimisation that \emph{assigns} every EV to a fixed or mobile charger and \emph{routes} the vans, minimising operator $+$ perceived-customer cost --- for a network operator, \textbf{income- and segment-aware}.
     \item \textbf{Novelty}: a continuous income index $\theta$ and a personal/commercial segment set each customer's money and time valuation; a van's charging is priced \emph{driver-free} for private cars but as \emph{downtime} for taxis.
@@ -500,7 +560,7 @@
 
 % ---------- Conclusion ----------
 \begin{frame}{Conclusion}
-  {\footnotesize
+  \relax{\footnotesize
   \begin{itemize}
     \item \textbf{Segment, not income, decides van use} (rules T1--T3), and it holds across every experiment.
     \item \textbf{Technical (RL)}: setting the reward to $-\Delta Z$ makes the return exactly $-Z$, so a 766k-parameter attention policy trained with REINFORCE\,+\,POMO matches the exact optimum within \textbf{0.85\%} at $\sim$1000$\times$ the speed --- and even solves instances the MILP could not in 300\,s.
@@ -510,7 +570,7 @@
 
 % ---------- Future work ----------
 \begin{frame}{Future work}
-  {\footnotesize
+  \relax{\footnotesize
   \begin{itemize}
     \item \textbf{Beyond REINFORCE}: the learner is a Monte-Carlo, full-episode policy gradient with a shared (POMO) baseline. Natural next steps are \textbf{actor--critic} and \textbf{PPO} --- a learned critic and clipped updates for lower-variance, step-level credit (the shared baseline already points that way).
     \item \textbf{Richer problem}: \emph{dynamic} demand (requests arriving through the day, not all at $t=0$), \emph{equity} as an explicit objective, and multi-factor experiments (price\,$\times$\,fleet, demand\,$\times$\,power).

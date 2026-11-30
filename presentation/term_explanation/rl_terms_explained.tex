@@ -1,0 +1,676 @@
+% ======================================================================
+%  CP 320 OR for Mobility -- EV Charging project
+%  Companion to the slide deck: every term in the RL slides, explained
+%  and cross-checked against the formulation-4 RL code
+%  (2026-11-22_formulation_4/baseline_RL/code/).
+%  pdflatex-safe.  Build:  latexmk -pdf rl_terms_explained.tex
+% ======================================================================
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,longtable,array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{hb}{RGB}{38,70,120}
+\definecolor{acc}{RGB}{199,120,20}
+\definecolor{grn}{RGB}{30,120,90}
+\definecolor{codebg}{RGB}{245,246,248}
+
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,keepspaces=true,
+  breaklines=true,frame=single,framerule=0.2pt,rulecolor=\color{black!25},
+  backgroundcolor=\color{codebg},xleftmargin=4pt,xrightmargin=2pt,
+  aboveskip=4pt,belowskip=4pt,breakatwhitespace=false,showstringspaces=false}
+
+% inline code: \co{gun\_free}  (underscores escaped manually)
+\newcommand{\co}[1]{\texttt{\small #1}}
+% a feature-table environment
+\newenvironment{feattab}[1]{%
+  \begin{longtable}{@{}p{0.6cm}p{6.4cm}p{9.0cm}@{}}
+  \toprule \textbf{\#} & \textbf{Code (in \co{#1})} & \textbf{What it is / why it is there}\\ \midrule
+  \endfirsthead
+  \toprule \textbf{\#} & \textbf{Code} & \textbf{What it is / why it is there}\\ \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+}{\end{longtable}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\renewcommand{\arraystretch}{1.25}
+
+\newcommand{\sECT}[1]{\vspace{2pt}\section{#1}}
+\definecolor{okgreen}{RGB}{20,120,60}
+\newcommand{\ok}{\textcolor{okgreen}{\textbf{OK}}}
+
+\title{\vspace{-1.2cm}\color{hb}\bfseries EV Charging RL --- Every Term in the Slides, Explained\\[2pt]
+\large\mdseries\color{black!75} Companion notes that read the slide deck line by line against the
+reinforcement-learning code of formulation~4}
+\author{\normalsize CP 320 Operations Research for Mobility Management \\
+\normalsize Course project: Yakshith Maddineni (SR 26080), Kartikeya Gaur}
+\date{\normalsize 27 November 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\noindent\textbf{How to read this document.} The slides describe the reinforcement-learning (RL) solver
+of formulation~4. Everything the slides say lives in six Python files:
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+File (\co{2026-11-22\_formulation\_4/baseline\_RL/code/}) & What the slides call it\\
+\midrule
+\co{rl\_f4\_env.py} & the \emph{simulator}: state, masks, earliest start, reward $-\Delta Z$, features\\
+\co{rl\_f4\_model.py} & the \emph{policy network}: attention encoder + two-step decoder\\
+\co{train\_rl\_f4.py} & \emph{training}: warm-up imitation, then REINFORCE with a POMO baseline\\
+\co{solve\_rl\_f4.py} & \emph{inference}: $8\times(1+64)=520$ rollouts, keep the best plan\\
+\co{rl\_f4\_generator.py} & random training instances (EV-Solomon rules + segment/income)\\
+\co{rl\_f4\_params.json} & every hyper-parameter / ``global variable'' the slides mention\\
+\midrule
+\co{../../common/check\_plan\_f4.py} & the independent checker that recomputes $Z=Z_1+\dots+Z_6$\\
+\co{../../common/f4\_params.json} & the money/time coefficients $\mu,c^a,W$, tariffs, segment shares\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Bottom line of the check:} every structural claim on the slides matches the code
+(Section~\ref{sec:check} is the verdict table). The one thing to know is that the pasted deck
+pulls numbers from generated macro files (\co{numbers.tex}, \co{results\_numbers.tex}) and figures
+(\co{figures/res\_*.png}) that are produced by the report build, \emph{not} shipped inside the
+\co{PPT/} folder --- so that exact \texttt{.tex} compiles in the report tree, not in \co{PPT/} as it
+stands. Details in Section~\ref{sec:check}.
+
+\tableofcontents
+\newpage
+
+% ======================================================================
+\sECT{The ``multiple global variables'' --- all of them}
+% ======================================================================
+The slide \emph{State, action, reward} says the inputs are ``static features (EV 19, station 4,
+depot 4) + dynamic features (global 4, EV 7, charger 6, pair 6)''. Those seven numbers are literally
+module-level constants at the top of \co{rl\_f4\_env.py}. They, plus the numeric constants and the
+contents of \co{rl\_f4\_params.json}, are the ``global variables'' the deck leans on. Here is the
+complete list, grouped.
+
+\subsection{Feature-size constants (the ``19, 4, 4, 4, 7, 6, 6'')}
+Top of \co{rl\_f4\_env.py}:
+\begin{lstlisting}
+N_EV_FEAT, N_ST_FEAT, N_DEP_FEAT = 19, 4, 4   # static node features
+N_GLOBAL, N_PHI, N_RES, N_PAIR  = 4, 7, 6, 6  # dynamic features
+\end{lstlisting}
+\begin{center}\small
+\begin{tabular}{@{}llp{8.4cm}@{}}
+\toprule
+Constant & Value & Length of \dots\\
+\midrule
+\co{N\_EV\_FEAT}  & 19 & the static feature vector of each \textbf{EV} node\\
+\co{N\_ST\_FEAT}  & 4  & the static feature vector of each \textbf{station} node\\
+\co{N\_DEP\_FEAT} & 4  & the static feature vector of the \textbf{depot} node\\
+\co{N\_GLOBAL}    & 4  & the \textbf{global} state vector fed to the EV-choice context\\
+\co{N\_PHI}       & 7  & the dynamic per-\textbf{EV} vector $\varphi_i$ (the decoder's ``$\varphi_i$ (7)'')\\
+\co{N\_RES}       & 6  & the dynamic per-\textbf{resource} vector (``charger 6'')\\
+\co{N\_PAIR}      & 6  & the per-\textbf{pair} vector for the chosen EV (``pair 6, incl.\ exact $\Delta Z$'')\\
+\bottomrule
+\end{tabular}
+\end{center}
+Section~\ref{sec:feats} lists what each of these 19/4/4/4/7/6/6 numbers actually is.
+
+\subsection{Numeric constants (precision and tolerances)}
+\begin{center}\small
+\begin{tabular}{@{}llp{10.2cm}@{}}
+\toprule
+Constant & Where & Meaning\\
+\midrule
+\co{DT = torch.float64} & \co{rl\_f4\_env.py} & everything runs in \emph{double} precision, so the simulator's feasibility decisions agree with the checker (whose tolerance is $10^{-4}$).\\
+\co{TOL = 1e-9} & \co{rl\_f4\_env.py} & slack added when comparing against a limit (e.g.\ $\text{wait}\le W_i+\text{TOL}$) so floating-point noise never rejects a legal move.\\
+\co{INF = float("inf")} & \co{rl\_f4\_env.py} & used to ``mask out'' infeasible options before taking a \co{min} (an $\infty$ cost can never win).\\
+\co{EPS = 1e-4} & \co{check\_plan\_f4.py} & the independent checker's minute/kWh tolerance for every constraint.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Instance-data keys}
+\begin{lstlisting}
+EV_KEYS = ("E_kWh","r_min","R_km","tauF_min","tauM_min","theta","segment",
+           "mu","cD","cQ","cV","cC","W")
+\end{lstlisting}
+These are the 13 per-EV arrays the simulator copies out of an instance into tensors. They are exactly
+the problem symbols on the \emph{System model} and \emph{Objective} slides: energy $E_i$, request
+$r_i$, range $R_i$, the two charging times $\tau^{\mathrm F}_i,\tau^{\mathrm M}_i$, income $\theta_i$,
+segment $s_i$, money sensitivity $\mu_i$, the time costs $c^{\mathrm D}_i,c^{\mathrm Q}_i,c^{\mathrm
+V}_i,c^{\mathrm C}_i$, and the queue tolerance $W_i$ (Section~\ref{sec:symbols}).
+
+\subsection{Instance-generator constants}
+Top of \co{rl\_f4\_generator.py} (the EV-Solomon rules, used only to \emph{make random training
+instances}; the 56 test files are never generated):
+\begin{center}\small
+\begin{tabular}{@{}llp{9.6cm}@{}}
+\toprule
+Constant & Value & Meaning\\
+\midrule
+\co{E\_MIN, E\_MAX}       & 10.0, 40.0 & kWh demand range; Solomon \texttt{DEMAND} 1..50 is mapped linearly onto $[10,40]$.\\
+\co{RANGE\_MIN, RANGE\_MAX} & 5.0, 40.0 & an EV's remaining driving range in km.\\
+\co{STRANDED\_SHARE}      & 0.15 & 15\% of EVs are deliberately given a range \emph{below} the distance to their nearest station, so they \emph{must} use a van (these are the ``stranded cars'').\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Model hyper-parameters \texorpdfstring{(\co{rl\_f4\_params.json} $\to$ ``model'')}{(model)}}
+These are the $d{=}128$, 8 heads, 3 layers, clip $C{=}10$ that appear all over the encoder/decoder
+slides.
+\begin{center}\small
+\begin{tabular}{@{}llp{9.4cm}@{}}
+\toprule
+Key & Value & Meaning\\
+\midrule
+\co{d}          & 128 & embedding width (every node becomes a 128-number vector).\\
+\co{heads}      & 8   & attention heads; so $d_k=d/\text{heads}=16$ (the slide's ``$d_k{=}d/8{=}16$'').\\
+\co{layers}     & 3   & number of self-attention encoder layers (``3 layers'').\\
+\co{ff}         & 512 & feed-forward hidden width inside each layer ($128\!\to\!512\!\to\!128$).\\
+\co{clip}       & 10.0& the $C$ in $\text{logit}=C\tanh(u)$ that keeps scores bounded (``$C{=}10$'').\\
+\co{dyn\_hidden}& 32  & hidden width of the two small MLPs that read the dynamic features $\varphi_i$ and the pair features.\\
+\bottomrule
+\end{tabular}
+\end{center}
+With these settings the network has \textbf{765{,}858} learned weights --- the ``765{,}858 /
+766k parameters'' on the network slide (confirmed in \co{model/train\_meta.json}).
+
+\subsection{Training hyper-parameters \texorpdfstring{(\co{rl\_f4\_params.json} $\to$ ``training'')}{(training)}}
+Every number on the two \emph{Training} slides and the algorithm annexure is here.
+\begin{center}\small
+\begin{tabular}{@{}llp{9.2cm}@{}}
+\toprule
+Key & Value & Meaning (slide wording)\\
+\midrule
+\co{imitation\_batches} & 500 & warm-up batches that imitate the greedy rule (``first 500 batches''). At 50 batches/epoch this is the first \textbf{10} epochs.\\
+\co{iters\_per\_epoch}   & 50  & batches in one epoch (``every 50 batches (one epoch)'').\\
+\co{batch\_instances}    & 32  & random instances per batch, $B$ (``sample $B{=}32$'', ``Generate 32 random instances'').\\
+\co{samples}             & 8   & rollouts per instance for the shared baseline, $S$ (``$S{=}8$'', ``8 sampled episodes'').\\
+\co{n\_min, n\_max}      & 10, 100 & each batch picks one size $n\in[10,100]$.\\
+\co{lr}                  & $10^{-4}$ & learning rate during warm-up (``lr $10^{-4}$'').\\
+\co{lr\_reinforce}       & $2\times10^{-5}$ & smaller learning rate once REINFORCE starts (``$\to 2\times10^{-5}$'').\\
+\co{lr\_decay\_per\_epoch}& 0.9998 & multiply the lr by this each epoch.\\
+\co{max\_grad\_norm}     & 1.0 & gradient-norm clip (``grad-clip 1.0'', ``gradient norm $\le1$'').\\
+\co{drop\_penalty}       & 10.0 & $\lambda$: the fine per unplaced EV, in units of $\sigma$ (``$\lambda=10$'', ``$10\,\sigma\cdot$dropped'').\\
+\co{max\_epochs}         & 500 & hard stop (``for epoch $=1$ to 500'').\\
+\co{min\_epochs}         & 200 & epochs that always run before early-stop counting (``after epoch 200'').\\
+\co{patience\_epochs}    & 10  & stop after this many REINFORCE epochs with no better validation (``10 epochs without gain'').\\
+\co{min\_improvement}    & 0.0 & how much a validation ratio must beat the best to ``count''.\\
+\co{hours}               & 8.0 & wall-clock safety cap.\\
+\co{val\_sizes}          & [20,50,100] & sizes used for validation.\\
+\co{val\_instances\_per\_size} & 24 & fixed validation instances per size.\\
+\co{val\_seed}           & 777 & seed that fixes the validation set (so the ratio is comparable epoch to epoch).\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Inference hyper-parameters \texorpdfstring{(\co{rl\_f4\_params.json} $\to$ ``inference'')}{(inference)}}
+\begin{center}\small
+\begin{tabular}{@{}llp{9.8cm}@{}}
+\toprule
+Key & Value & Meaning\\
+\midrule
+\co{augment} & 8  & symmetric copies of the map (the 8 rotations/reflections of a square) --- ``8 rotations / 8 map views''.\\
+\co{samples} & 64 & sampled rollouts \emph{per} map copy (plus 1 greedy each).\\
+\co{chunk}   & 1040 & how many rollouts are simulated together (just a memory setting).\\
+\bottomrule
+\end{tabular}
+\end{center}
+So one instance is solved with $\text{augment}\times(1+\text{samples})=8\times65=\mathbf{520}$
+rollouts --- the ``best of 520'' on the results and worked-example slides.
+
+\subsection{Book-keeping module globals}
+Not on the slides, but they are genuine module-level variables you will see in the code:
+\co{METHOD = "RL-F4"} and \co{VARIANT} (the labels written into \co{runs.csv}); \co{HERE, RL\_DIR,
+F4\_DIR} (path anchors); \co{DEFAULT\_MODEL\_DIR, DEFAULT\_OUT, DEFAULT\_RL\_PARAMS} (default
+folders); \co{LOG\_COLUMNS} (the columns of \co{train\_log.csv}); and \co{P\_SAVE} (a one-slot dict
+used to hand the loaded parameters to the model-saving function).
+
+% ======================================================================
+\sECT{The feature vectors, enumerated}\label{sec:feats}
+% ======================================================================
+The deck names the feature \emph{counts} but not the features. Here is every entry, in code order.
+``$\sigma$'' is the per-instance cost scale \co{cost\_scale} (Section~\ref{sec:sim}); ``$/T$'',
+``$/B$'' etc.\ are normalisations that make the number comparable across instance sizes.
+
+\subsection{Static EV features --- the ``EV 19''}
+From \co{Env.static\_features}. Entries \textbf{17--19 are the new formulation-4 inputs} (segment,
+money sensitivity, queue pain), stated as such in the file's docstring.
+\begin{feattab}{static\_features}
+1 & \co{rel[...,0]} & EV $x$ minus depot $x$, scaled to the map; rotated when the map is augmented. Where the EV sits, left--right.\\
+2 & \co{rel[...,1]} & EV $y$ minus depot $y$, scaled. Where the EV sits, up--down.\\
+3 & \co{r\_min / T} & request time as a fraction of the horizon --- when the car wants to charge.\\
+4 & \co{tauF\_min / T} & station charging time $\tau^{\mathrm F}_i=60E_i/P^{\mathrm F}$, as a fraction of $T$.\\
+5 & \co{tauM\_min / T} & van charging time $\tau^{\mathrm M}_i=60E_i/P^{\mathrm M}$ (shorter, $P^{\mathrm M}>P^{\mathrm F}$).\\
+6 & \co{W / T} & queue tolerance $W_i$: the longest FCS queue this EV accepts, over $T$.\\
+7 & \co{theta} & income index $\theta_i\in[0,1]$ (raw).\\
+8 & \co{E\_kWh / Bk} & energy demand over a van's whole battery $B$ --- how big a bite of a van it is.\\
+9 & \co{(nreach == 0)} & 1 if \emph{no} station is in range (a stranded car that must take a van), else 0.\\
+10 & \co{nreach / F} & fraction of the $F$ stations that are within range --- how many FCS options it has.\\
+11 & \co{(near\_t / T).clamp(0,2)} & drive time to the \emph{nearest reachable} station, over $T$ (0 if none).\\
+12 & \co{(t\_back / T).clamp(0,2)} & depot$\to$EV travel time over $T$: a cheap proxy for how costly a van visit is (the return leg).\\
+13 & \co{(R\_km / city).clamp(0,3)} & remaining range over the city's diameter --- range slack.\\
+14 & \co{(gmin / sc).clamp(0,10)} & its \emph{cheapest gun} base cost over $\sigma$ (static part of $\Delta Z$ for a station).\\
+15 & \co{(van\_cost0 / sc).clamp(0,10)} & its base van cost over $\sigma$ (energy + tariff + van charging time, before routing).\\
+16 & \co{((T - r - tauM - t\_back)/T)} & van time slack: after its request, can a van still charge it and get home by $T$? ($<0$ means no.)\\
+17 & \co{segment} & the use segment $s_i$: 0 = personal, 1 = commercial \textbf{(new in F4)}.\\
+18 & \co{mu / 2.0} & money sensitivity $\mu_i$, halved to keep it near 1 \textbf{(new in F4)}.\\
+19 & \co{(cQ * tauF / sc).clamp(0,10)} & the cost of queueing for one whole charge, $c^{\mathrm Q}_i\tau^{\mathrm F}_i$, over $\sigma$ --- a queue-pain signal \textbf{(new in F4)}.\\
+\end{feattab}
+
+\subsection{Station features --- the ``station 4''}
+\begin{feattab}{static\_features}
+1 & \co{relf[...,0]} & station $x$ minus depot $x$, scaled.\\
+2 & \co{relf[...,1]} & station $y$ minus depot $y$, scaled.\\
+3 & \co{guns / 2.0} & number of guns at the station, halved (2 guns $\to$ 1.0) --- its capacity.\\
+4 & \co{reach\_f.mean(1)} & fraction of EVs that can reach this station --- how central/useful it is.\\
+\end{feattab}
+
+\subsection{Depot features --- the ``depot 4''}
+\begin{feattab}{static\_features}
+1 & \co{Q * M / n} & total van seats ($Q$ per van $\times\,M$ vans) over the number of EVs --- fleet capacity vs demand.\\
+2 & \co{G / n} & number of guns $G$ over the number of EVs --- station capacity vs demand.\\
+3 & \co{log(T) / 8} & log of the horizon, scaled --- how long the operating period is.\\
+4 & \co{n / 100} & the instance size.\\
+\end{feattab}
+
+\subsection{Global dynamic features --- the ``global 4''}
+From \co{Env.global\_features}; recomputed every step, fed into the EV-choice context.
+\begin{feattab}{global\_features}
+1 & \co{done.mean(1)} & fraction of EVs already placed --- progress through the episode.\\
+2 & \co{(gun\_free / T).mean(1)} & average ``busy-until'' minute of the guns, over $T$ --- how loaded the stations are.\\
+3 & \co{(van\_cnt > 0).mean(1)} & fraction of vans already dispatched --- fleet in use.\\
+4 & \co{(van\_batt / Bk).mean(1)} & average van battery fraction remaining --- fleet energy left.\\
+\end{feattab}
+
+\subsection{Dynamic per-EV features \texorpdfstring{$\varphi_i$}{phi\_i} --- the ``EV 7''}
+From \co{Env.ev\_features}; these feed \co{MLP\_phi} in the EV score.
+\begin{feattab}{ev\_features}
+1 & \co{feas.sum(2) / K} & fraction of the $K=G+M$ resources that are legal for this EV right now --- how boxed-in it is.\\
+2 & \co{f\_best} & its cheapest feasible option $\Delta Z$, over $\sigma$.\\
+3 & \co{f\_regret} & (second-cheapest $-$ cheapest) over $\sigma$ --- how much it loses if it can't get its best option (urgency).\\
+4 & \co{f\_fin} & earliest finish time it can achieve, over $T$.\\
+5 & \co{f\_diff} & (cheapest gun $-$ cheapest van) over $\sigma$ --- does it ``prefer'' a station or a van?\\
+6 & \co{f\_rel} & its request minus the earliest still-open request, over $T$ --- how far in the future it is.\\
+7 & \co{f\_rank} & its place in the queue of open requests (earliest first, ties by higher $c^{\mathrm Q}$): 0 = next in line, 1 = last.\\
+\end{feattab}
+
+\subsection{Per-resource features --- the ``charger 6''}
+From \co{Env.resource\_features}; one row per gun, one per van. The six slots mean the same thing in
+both rows (a gun simply has zeros where only a van applies).
+\begin{center}\small
+\begin{tabular}{@{}cp{5.2cm}p{5.0cm}p{3.6cm}@{}}
+\toprule
+Slot & Meaning & Gun row & Van row\\
+\midrule
+1 & free time $/T$ & \co{gun\_free/T} & \co{van\_free/T}\\
+2 & ``is a van'' flag & 0 & 1\\
+3 & battery fraction left & 0 & \co{van\_batt/Bk}\\
+4 & seats used fraction & 0 & \co{van\_cnt/Q}\\
+5 & ``already used'' flag & \co{gun\_free>0} & \co{van\_cnt>0}\\
+6 & travel-home time $/T$ & 0 & \co{home/T}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Per-pair features --- the ``pair 6 (incl.\ exact \texorpdfstring{$\Delta Z$}{dZ})''}
+From \co{Env.pair\_features}, computed for the \emph{chosen} EV $i$ against every resource $k$; these
+feed \co{MLP\_pair} in the resource score. Slot~1 is the exact cost increase --- this is why the deck
+says the decoder reads ``the exact current $\Delta Z(i,k)$''.
+\begin{feattab}{pair\_features}
+1 & \co{dz / sc} & the \emph{exact} $\Delta Z$ of putting EV $i$ on resource $k$, over $\sigma$.\\
+2 & \co{(dz - best) / sc} & how much worse than the EV's cheapest option this resource is (per-pair regret).\\
+3 & \co{wait / T} & the resulting FCS queue (gun) or van wait (van), over $T$.\\
+4 & \co{finish / T} & the completion time it would give, over $T$.\\
+5 & \co{batt\_after / Bk} & the van's battery fraction \emph{after} serving $i$ (near 0 for a gun).\\
+6 & \co{is\_van} & 1 for a van, 0 for a gun.\\
+\end{feattab}
+
+% ======================================================================
+\sECT{The problem symbols (System-model slide)}\label{sec:symbols}
+% ======================================================================
+Every symbol on the \emph{System model} slide is a field of the instance dictionary \co{J}. Per-EV
+quantities are in \co{J["ev"]} (the \co{EV\_KEYS} above); shared quantities are in \co{J["params"]};
+geometry is in \co{J["d\_ev\_fcs\_km"]}, \co{J["d\_nodes\_km"]}, etc.
+
+\begin{center}\small
+\begin{tabular}{@{}llp{9.4cm}@{}}
+\toprule
+Slide symbol & Code & Meaning\\
+\midrule
+$r_i$ & \co{ev["r\_min"]} & request time (minute the EV asks to charge).\\
+$E_i$ & \co{ev["E\_kWh"]} & energy needed (kWh).\\
+$R_i$ & \co{ev["R\_km"]} & remaining range (km) --- limits which stations it can drive to.\\
+$s_i$ & \co{ev["segment"]} & use segment: personal or commercial.\\
+$\theta_i$ & \co{ev["theta"]} & income index in $[0,1]$.\\
+$\tau^{\mathrm F}_i,\tau^{\mathrm M}_i$ & \co{ev["tauF\_min"]},\,\co{ev["tauM\_min"]} & charging times $=60E_i/P^{\mathrm F}$ and $60E_i/P^{\mathrm M}$.\\
+$W_i$ & \co{ev["W"]} & queue tolerance (longest FCS queue accepted).\\
+$P^{\mathrm F},P^{\mathrm M}$ & station power, \co{params} & gun power (22\,kW) and van power (30\,kW); $P^{\mathrm M}>P^{\mathrm F}$.\\
+$Q,B$ & \co{params["Q"]},\,\co{params["B\_kWh"]} & van seats and van battery capacity.\\
+$\eta$ & \co{params["eta"]} & van charging efficiency (grid kWh per delivered kWh is $1/\eta$).\\
+$\beta$ & \co{params["beta\_kWh\_per\_km"]} & van driving consumption (kWh/km), charged against its battery.\\
+$T$ & \co{params["T\_min"]} & horizon: \emph{everything} must finish by $T$.\\
+$d_{if},t_{if}$ & \co{d\_ev\_fcs\_km},\,\co{t\_ev\_fcs\_min} & EV$\to$station distance and drive time.\\
+$d_{ij},t_{ij}$ & \co{d\_nodes\_km},\,\co{t\_nodes\_min} & node$\to$node distance/time for van routing (node 0 = depot, node $i{+}1$ = EV $i$).\\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Decision variables} (the MILP's $y,z,x,u,S,C,q$) become simulator state:}\\
+$y_{ig},z_{im}$ & \co{env.res[i]} & which resource serves EV $i$ ($<G$: gun; $\ge G$: van).\\
+$x_{ijm},u_m$ & \co{env.van\_pos},\,\co{env.order} & a van's route is the order in which EVs were appended to it.\\
+$S_i,C_i$ & \co{env.S},\,\co{env.C} & charging start and completion minute.\\
+$q^{\mathrm F}_i,q^{\mathrm M}_i$ & \co{wait\_g},\,\co{wait\_v} & FCS queue / van wait, from the earliest-start rule.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ======================================================================
+\sECT{The objective \texorpdfstring{$Z_1\dots Z_6$}{Z1..Z6} and its coefficients}
+% ======================================================================
+The \emph{Objective} slide writes $\min Z=\sum_{k=1}^6 Z_k$ with $\mu_i=\mu^{s_i}(\theta_i)$ and
+$c^a_i=c^{a,s_i}(\theta_i)$ ``linear in $\theta_i$''. The checker \co{check\_plan\_f4.validate}
+computes exactly these six sums (its \co{Z1}\dots\co{Z6}):
+\begin{center}\small
+\begin{tabular}{@{}clp{8.2cm}@{}}
+\toprule
+Term & Who pays & What it is (checker line)\\
+\midrule
+$Z_1$ & customer (felt) & perceived driving to a station, $\mu_i\,c^{\mathrm{EV}}d_{if}$.\\
+$Z_2$ & operator & van kilometres, $c^{\mathrm M}\sum d_{ij}x_{ijm}$.\\
+$Z_3$ & operator & van dispatch, $c^{\mathrm F}$ per van used.\\
+$Z_4$ & operator & grid energy, $\pi^{\mathrm F}E_i$ (gun) or $\pi^{\mathrm M}E_i/\eta$ (van).\\
+$Z_5$ & customer (felt) & perceived tariff, $\mu_i E_i(p^{\mathrm F}\text{ or }p^{\mathrm M})$.\\
+$Z_6$ & customer (felt) & value of lost time: drive $c^{\mathrm D}_i t$, queue $c^{\mathrm Q}_i q^{\mathrm F}$, charge $c^{\mathrm C}_i\tau^{\mathrm F}$, van $c^{\mathrm V}_i(q^{\mathrm M}+\tau^{\mathrm M})$.\\
+\bottomrule
+\end{tabular}
+\end{center}
+``Operator cost $=Z_2{+}Z_3{+}Z_4$'' and ``customer felt cost $=Z_1{+}Z_5{+}Z_6$'' are exactly the
+groupings the slide colours.
+
+\subsection{The coefficients, and why each is ``a line in income''}
+The money sensitivity $\mu$ and the time values $c^{\mathrm D},c^{\mathrm Q},c^{\mathrm C},c^{\mathrm
+V}$, and the tolerance $W$, are straight lines from their value at $\theta{=}0$ to their value at
+$\theta{=}1$, with \emph{separate end-points per segment}. These live in
+\co{common/f4\_params.json} (placeholders except the distributions, which \co{calibration.md} derives
+from Indian data). The directions are what the model relies on:
+
+\begin{center}\small
+\begin{tabular}{@{}lcccl@{}}
+\toprule
+Coefficient & Personal ($\theta{=}0\to1$) & Commercial ($\theta{=}0\to1$) & Direction & Reading\\
+\midrule
+$\mu$ money sensitivity & $1.5\to0.5$ & $1.5\to0.5$ & down & richer feel a rupee less\\
+$c^{\mathrm D}$ drive & $1.5\to15$ & $1.5\to6$ & up & time worth more to the rich\\
+$c^{\mathrm Q}$ queue & $2.5\to25$ & $2.0\to7.5$ & up & queueing is the worst ($c^{\mathrm Q}{>}c^{\mathrm D}$)\\
+$c^{\mathrm C}$ charge (driver there) & $1.0\to10$ & $1.5\to6$ & up & present but idle\\
+$c^{\mathrm V}$ van (driver free) & $0.5\to5$ & $1.5\to6$ & up & personal: $c^{\mathrm V}{\le}c^{\mathrm C}$ (free to leave)\\
+$W$ queue tolerance (min) & $60\to15$ & $40\to15$ & down & the rich wait less\\
+\midrule
+$p^{\mathrm F},p^{\mathrm M}$ tariff & \multicolumn{2}{c}{15, 25 Rs/kWh (both segments)} & --- & van costs more per kWh\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The one qualitative difference the deck keeps stressing: for a \textbf{personal} car a van is
+\emph{driver-free} ($c^{\mathrm V}\le c^{\mathrm C}$: you walk away while it charges), but for a
+\textbf{commercial} taxi every minute is lost earnings whatever happens, so
+$c^{\mathrm D}=c^{\mathrm C}=c^{\mathrm V}=\omega(\theta)$ --- a van gives a taxi \emph{no} time
+benefit. That is why ``vans go to rich personal owners'' and ``taxis take a van only to escape a
+queue''.
+
+\subsection{Segment and income are \emph{data}}
+$s_i$ and $\theta_i$ are drawn once per EV (not chosen by the optimiser): $s_i\sim$
+Bernoulli($\pi_{\mathrm C}{=}0.70$) and $\theta_i\sim\text{Beta}(2.5,1)$ for personal,
+$\text{Beta}(3,5)$ for commercial. In training the generator draws them the same way
+(\co{rl\_f4\_generator.sample}); in testing they are read from the dataset.
+
+% ======================================================================
+\sECT{Reward \texorpdfstring{$=-\Delta Z$}{= -dZ}: the heart of the method}
+% ======================================================================
+The \emph{Reward} slide says the reward of placing EV $i$ on resource $k$ is $r_t=-\Delta Z(i,k)$,
+with no discount, so the return of a whole plan is $\sum_t r_t=-Z$ and ``max return $\equiv$ min
+$Z$''. In code the increments are precomputed in \co{Batch} (the static parts) and finished in
+\co{Env.options} (the queue/route parts):
+
+\textbf{Gun} (\co{dz\_g = gun\_cost0 + cQ*wait\_g}):
+\[
+\Delta Z(i,g)=\underbrace{\mu_i c^{\mathrm{EV}}d_{if}}_{Z_1}
++\underbrace{\pi^{\mathrm F}E_i}_{Z_4}
++\underbrace{\mu_i p^{\mathrm F}E_i}_{Z_5}
++\underbrace{c^{\mathrm D}_i t_{if}+c^{\mathrm C}_i\tau^{\mathrm F}_i+c^{\mathrm Q}_i q^{\mathrm F}_i}_{Z_6}.
+\]
+\textbf{Van} (\co{dz\_v = van\_cost0 + c\_M*(d\_go+d\_back-d\_home) + c\_F*unused + cV*wait\_v}):
+\[
+\Delta Z(i,m)=\underbrace{c^{\mathrm M}(d_{p,i}+d_{i,0}-d_{p,0})}_{Z_2}
++\underbrace{c^{\mathrm F}[\text{new van}]}_{Z_3}
++\underbrace{\tfrac{\pi^{\mathrm M}E_i}{\eta}}_{Z_4}
++\underbrace{\mu_i p^{\mathrm M}E_i}_{Z_5}
++\underbrace{c^{\mathrm V}_i(q^{\mathrm M}_i+\tau^{\mathrm M}_i)}_{Z_6}.
+\]
+These are term-for-term identical to the slide's two boxes.
+
+\textbf{Why the return is \emph{exactly} $-Z$ (the subtle part).} When EV $i$ is appended to a van
+sitting at node $p$, the van's committed distance changes from ``$p\to$ depot'' ($d_{p,0}$) to
+``$p\to i\to$ depot'' ($d_{p,i}+d_{i,0}$). The increment $d_{p,i}+d_{i,0}-d_{p,0}$ therefore always
+includes the \emph{new} return leg and removes the \emph{old} one. Summed along a route these
+telescoping terms collapse to the one true round-trip $0\to\cdots\to0$, so $\sum_t\Delta Z$ equals
+the real total van km --- the reward is exact, not an approximation. (The env comment:
+``the van km term already contains the way back to the depot, so the increases add up to $Z$''.)
+
+\textbf{Training vs.\ reward.} Training does not minimise $Z$ directly but the penalised cost
+$\tilde c=Z+\lambda\,\sigma\,|D|$ with $\lambda=10$ (\co{drop\_penalty}) and $|D|$ the number of EVs
+that could not be placed --- a dropped EV costs about ten typical cars, so the policy cannot ``cheat''
+by skipping hard EVs. This is \co{Env.penalised\_cost}.
+
+% ======================================================================
+\sECT{The attention encoder (\texorpdfstring{\co{rl\_f4\_model.py}}{rl\_f4\_model.py})}
+% ======================================================================
+The encoder slide's three steps are these lines:
+\begin{lstlisting}
+self.ev_in = nn.Linear(N_EV_FEAT, d)   # 19 -> 128   (one vector per node type)
+self.st_in = nn.Linear(N_ST_FEAT, d)   #  4 -> 128
+self.dep_in= nn.Linear(N_DEP_FEAT, d)  #  4 -> 128
+layer = nn.TransformerEncoderLayer(d, heads, ff, dropout=0.0,
+                                   batch_first=True, norm_first=True)
+self.encoder = nn.TransformerEncoder(layer, layers)   # 3 layers, 8 heads
+self.norm = nn.LayerNorm(d)
+\end{lstlisting}
+\begin{itemize}[leftmargin=1.1em]
+\item \textbf{Step 1 ``a vector for each node''} $=$ the three \co{nn.Linear} maps: the 19/4/4 raw
+numbers of each EV/station/depot become a 128-vector $h=Wx$.
+\item \textbf{Step 2 ``look at the others and blend''} $=$ \co{nn.TransformerEncoderLayer}. Each layer
+is multi-head self-attention ($q=W_Qh,\ k=W_Kh,\ v=W_Vh$; score $q_i\!\cdot\!k_j$; softmax weights;
+blend $\sum_j w_{ij}v_j$) followed by a feed-forward $128\!\to\!512\!\to\!128$, each with a residual
+and pre-norm LayerNorm (\co{norm\_first=True}). The slide's ``$.6,.3,.1$'' picture is one such weight
+row.
+\item \textbf{Repeated 3 layers, 8 heads, $d{=}128$} is \co{layers=3, heads=8, d=128}.
+\item \textbf{No positional encoding}: the nodes are a \emph{set}, so the network is
+permutation-equivariant and one trained network serves any $n$, any number of stations/vans. This is
+the ``order-invariant $\Rightarrow$ one network for any $n$'' claim.
+\end{itemize}
+\co{precompute} then caches the projections that never change during an episode: the glimpse keys/values
+\co{K,V}, the EV-score key \co{evk}, and the resource base-keys \co{st\_key} (a gun's key $=$ its
+station) and \co{node\_key} (a van's key $=$ the node it currently sits at).
+
+% ======================================================================
+\sECT{The two-step decoder}
+% ======================================================================
+\subsection{Step 1 --- pick the EV (\texorpdfstring{\co{Policy.ev\_logits}}{ev\_logits})}
+Exactly the five steps on the ``Decoder, Step 1'' slide:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+\item \textbf{Mean of open EVs} --- \co{mean = (live @ emb["ev"]) / live.sum} (``what is left to do'').
+\item \textbf{Context query} --- \co{q = ctx([mean; emb["dep"]; global\_features()])}; the three pieces
+are $d+d+4$ wide, which is why \co{ctx = nn.Linear(2*d + N\_GLOBAL, d)}.
+\item \textbf{Glimpse} --- a multi-head attention of $q$ over the open EVs:
+\co{att = gq(q)@K.T/sqrt(dk)}, masked, softmax, \co{g = go(softmax @ V)} (``sharpen $q$ into a focus $g$'').
+\item \textbf{Score each EV} --- \co{u = (evk @ g)/sqrt(d) + ev\_dyn(phi)} --- a static match plus the
+small MLP on the 7 dynamic features $\varphi_i$.
+\item \textbf{Clip, mask, choose} --- \co{logit = clip*tanh(u)} with $-\infty$ on illegal EVs, then
+softmax. ($C=10$.)
+\end{enumerate}
+The focus $g$ and the chosen EV $i$ are passed to step~2.
+
+\subsection{Step 2 --- pick the resource (\texorpdfstring{\co{Policy.res\_logits}}{res\_logits})}
+The ``Decoder, Step 2'' slide, lines 6--9:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt,start=6]
+\item \textbf{Resource query} --- \co{q' = res\_q([h\_i; g])}; \co{res\_q = nn.Linear(2*d, d)}.
+\item \textbf{Resource key} --- base key plus a linear map of the live state:
+\co{key = st\_key[gun\_station] + gun\_dyn(res\_feat)} for guns, and
+\co{key = node\_key[van\_pos] + van\_dyn(res\_feat)} for vans (``gun $=$ its station, van $=$ its node'').
+\item \textbf{Score each resource} --- \co{v = (key @ q')/sqrt(d) + pair\_dyn(pair)} --- the learned match
+plus the MLP on the 6 pair features, whose first entry is the \emph{exact} $\Delta Z$.
+\item \textbf{Clip, mask, choose} --- \co{logit = clip*tanh(v)}, $-\infty$ on illegal resources, softmax.
+\end{enumerate}
+\textbf{Join (step 10/11).} One action's log-probability is $\log\pi(i)+\log\pi(k\mid i)$ and a whole
+plan's is the sum over steps --- \co{rollout} accumulates exactly this into \co{logp}. The choice
+itself is \co{\_choose}: \co{argmax} when greedy, else \co{torch.multinomial} (sampling).
+
+% ======================================================================
+\sECT{The simulator: masks, timing, dropping, scaling}\label{sec:sim}
+% ======================================================================
+All in \co{Env.options} and the ``Rules'' column of the state slide.
+
+\textbf{Earliest start (``start as early as possible'').}
+\[ \text{gun: } S_i=\max(r_i+t_{if},\ \text{gun\_free}),\qquad
+   \text{van: } S_i=\max(r_i,\ \text{van\_free}+t_{p,i}). \]
+With assignments and order fixed this is optimal, because \emph{every} time cost in $Z$ grows with a
+later start and nothing rewards waiting. A busy charger just means a longer queue $q^{\mathrm F}$ or
+van wait $q^{\mathrm M}$.
+
+\textbf{Masks (only feasible pairs can be chosen).}
+\begin{itemize}[leftmargin=1.1em,itemsep=0pt]
+\item \emph{gun}: station in range ($d_{if}\le R_i$), queue within tolerance
+($S_i-r_i-t_{if}\le W_i$), finish by $T$ ($S_i+\tau^{\mathrm F}_i\le T$).
+\item \emph{van}: a seat left ($\text{van\_cnt}<Q$), battery enough
+($E_i/\eta+\beta(d_{p,i}+d_{i,0})\le$ battery), home by $T$ ($S_i+\tau^{\mathrm M}_i+t_{i,0}\le T$).
+\item \emph{symmetry (lossless)}: of two guns of one station free at the same minute only the
+earliest-indexed is offered (\co{same\_earlier}/\co{dup}); of the identical idle vans only the first
+(\co{first\_unused}). This shrinks the choice without losing any distinct plan.
+\end{itemize}
+
+\textbf{Dropping dead EVs.} \co{drop\_dead}: an EV with no feasible pair is marked done and
+``dropped'' at once, because it can never recover --- gun queues only grow, van batteries only
+shrink, and the triangle inequality means detours never get cheaper. Dropped EVs make the plan
+\co{invalid\_plan} and incur the $\lambda\sigma$ penalty.
+
+\textbf{The cost scale $\sigma$ (\co{cost\_scale}).} At the empty state, $\sigma$ is the mean over EVs
+of each EV's \emph{cheapest feasible first option} $\Delta Z$ (fallback: mean van cost; floored at 1).
+It is the ``typical cost $\sigma$'' the reward slide mentions: every feature is divided by it so the
+network sees comparable numbers across tiny and huge instances, and the drop penalty is measured in
+units of it.
+
+% ======================================================================
+\sECT{Training: warm-up, then REINFORCE with a POMO baseline}
+% ======================================================================
+\subsection{Phase 1 --- imitation warm-up (\texorpdfstring{\co{imitation\_step}}{imitation\_step})}
+For the first \co{imitation\_batches = 500} batches the moves are \emph{forced} to the greedy cost
+rule (\co{GreedyRule}: EVs ordered stranded-first, then by request $r_i$, ties by larger
+$c^{\mathrm Q}$; each takes its cheapest feasible resource) and the loss is the negative
+log-likelihood of those moves, \co{loss = -(logp/n).mean()}. This is the slide's
+$\mathcal L_{\text{imit}}=-\frac1n\sum_t\log\pi(a^\star_t)$: it pushes $\pi(\text{teacher move})\to1$,
+so REINFORCE starts from sense, not noise. (500 batches $=$ 10 epochs.)
+
+\subsection{Phase 2 --- REINFORCE + shared baseline (\texorpdfstring{\co{train\_step}}{train\_step})}
+Per batch: 32 random instances of one size $n$; encode once; replay each $S=8$ times by
+\emph{sampling}; score every rollout with the penalised cost $\tilde c_{bj}$. Then, exactly as the
+slide and the algorithm annexure state:
+\[
+\bar c_b=\tfrac18\textstyle\sum_j\tilde c_{bj}\ \ (\text{POMO baseline}),\qquad
+A_{bj}=\frac{\tilde c_{bj}-\bar c_b}{|\bar c_b|},\qquad
+\mathcal L=\operatorname*{mean}_{b,j}\big[A_{bj}\,\log\pi(\pi_{bj})\big].
+\]
+\co{loss = (adv * logp).mean()}; then \co{Adam} with gradient-norm clip \co{1.0}. A rollout cheaper
+than its 8 siblings ($A<0$) has its actions \emph{reinforced}; the shared baseline is why there is
+\textbf{no critic network}. The slide's policy-gradient identity
+$\nabla J=\mathbb E[(\tilde c-\bar c)\nabla\log\pi]$ is exactly what this estimates.
+
+\subsection{The loop, validation and early stop (\texorpdfstring{\co{main}, \co{validate}}{main, validate})}
+One epoch $=$ \co{iters\_per\_epoch = 50} batches. After each epoch the policy's \emph{greedy} rollout
+is compared with the greedy rule on the fixed validation set:
+\[ \text{validation ratio}=\frac{\text{policy cost}}{\text{greedy-rule cost}}, \]
+and the lowest-ratio epoch is saved as \co{model\_best.pt}. Learning rate is \co{lr}$=10^{-4}$ during
+warm-up, \co{lr\_reinforce}$=2\times10^{-5}$ after, each decayed by \co{0.9998} per epoch. Training
+stops at \co{max\_epochs=500}, or when \co{patience\_epochs=10} REINFORCE epochs in a row (only after
+\co{min\_epochs=200}) fail to beat the best, or when the \co{hours} budget is spent.
+
+\textbf{What actually happened} (from \co{model/train\_meta.json}): trained on a CUDA GPU, 765{,}858
+parameters, 6 templates (100-EV C1/C2/R1/R2/RC1/RC2); it \emph{early-stopped at epoch 210} with the
+best validation at epoch~180 and a best ratio of \textbf{0.969} --- i.e.\ the learned policy is about
+3\% cheaper than the greedy rule on validation --- in about 39 minutes.
+
+% ======================================================================
+\sECT{Inference: the ``best of 520'' (\texorpdfstring{\co{solve\_rl\_f4.py}}{solve\_rl\_f4.py})}
+% ======================================================================
+\co{solve\_instance} makes \co{augment=8} dihedral copies of the map (same distances, different input
+numbers --- so the network gets 8 ``views''), encodes each once, and for each view runs
+\co{1 greedy + 64 sampled} rollouts: $8\times65=520$ plans. The winner minimises
+\co{dropped*1e12 + cost}, i.e.\ \textbf{fewest unplaced EVs first, then lowest $Z$}. \co{plan\_of}
+turns the chosen rollout into a plan dict, which \co{results\_io\_f4.evaluate} re-scores with the
+independent \co{check\_plan\_f4} --- so the RL run reports a cost it did \emph{not} compute itself,
+exactly like the MILP. Status is \co{plan} if the checker finds no violation, else \co{invalid\_plan}.
+Training rolls out $S=8$ times per instance; inference 520 --- the deck keeps these separate, and so
+should you.
+
+% ======================================================================
+\sECT{Slides \texorpdfstring{$\leftrightarrow$}{<->} code: verdict and caveats}\label{sec:check}
+% ======================================================================
+\subsection{Everything structural checks out}
+\begin{center}\small
+\begin{tabular}{@{}p{8.4cm}p{6.2cm}c@{}}
+\toprule
+Slide claim & Code & Verdict\\
+\midrule
+static ``EV 19, station 4, depot 4'' & \co{N\_EV\_FEAT=19,N\_ST\_FEAT=4,N\_DEP\_FEAT=4} & \ok\\
+dynamic ``global 4, EV 7, charger 6, pair 6'' & \co{N\_GLOBAL,N\_PHI,N\_RES,N\_PAIR=4,7,6,6} & \ok\\
+reward $=-\Delta Z$, gun \& van term boxes & \co{gun\_cost0/van\_cost0 + wait/route} & \ok\\
+return $=-Z$ exactly & telescoping van return leg & \ok\\
+plan cost $L=Z+10\,\sigma\cdot$dropped & \co{penalised\_cost}, \co{drop\_penalty=10} & \ok\\
+$d{=}128$, 8 heads, 3 layers, $C{=}10$ & \co{model} block of params & \ok\\
+765{,}858 / ``766k'' parameters & \co{train\_meta.json: 765858} & \ok\\
+warm-up ``first 500 batches'' imitate greedy & \co{imitation\_batches=500} (=10 epochs) & \ok\\
+$B{=}32$, $S{=}8$, POMO baseline, no critic & \co{batch\_instances=32,samples=8} & \ok\\
+lr $10^{-4}\to2\times10^{-5}$, grad-clip 1 & \co{lr,lr\_reinforce,max\_grad\_norm} & \ok\\
+``every 50 batches = one epoch'' & \co{iters\_per\_epoch=50} & \ok\\
+stop: 10 epochs no gain after 200 & \co{patience\_epochs=10,min\_epochs=200} & \ok\\
+test ``$8\times(1+64)=520$ plans'' & \co{augment=8,samples=64} & \ok\\
+teacher order: stranded, $r_i$, then $c^{\mathrm Q}$ & \co{GreedyRule} & \ok\\
+500 valid / 6.7\% personal van share & \co{key\_numbers.json} & \ok\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Two things to fix before you hand in / compile}
+\begin{enumerate}[leftmargin=1.3em]
+\item \textbf{The pasted deck will not compile inside \co{PPT/} as-is.} Its preamble has
+\co{\textbackslash input\{numbers.tex\}} and \co{\textbackslash input\{results\_numbers.tex\}}, and
+the results slides use macros such as \co{\textbackslash rGunM}, \co{\textbackslash GapMean},
+\co{\textbackslash Speed} and figures \co{figures/res\_infra\_M.png}, \co{res\_income\_R.png}, etc.
+Those macro files and figures are generated by the formulation-4 \emph{report} build
+(\co{report/make\_figures.py} $\to$ \co{numbers\_*.tex}, \co{figures/res\_*}), and are \emph{not}
+present in \co{PPT/} (which instead has \co{presentation.tex} with the numbers hard-coded, plus
+\co{figures/rl\_training.pdf}, \co{milp\_status\_by\_n.pdf}, \co{van\_share\_income.pdf},
+\co{exp\_tornado.pdf}). So compile the pasted deck in the report tree, or copy the two macro files and
+the \co{res\_*} figures into \co{PPT/} first.
+\item \textbf{A couple of wordings are fine but worth saying precisely.} ``$\sigma$'' in
+``$10\,\sigma\cdot$dropped'' is the \emph{per-instance} \co{cost\_scale}, not a constant. ``8 sampled
+episodes'' on the algorithm slide is the \emph{training} $S{=}8$; the ``64 sampled'' is \emph{test}
+only. The decoder's ``exact $\Delta Z$'' is pair-feature slot~1, and it is the \emph{current}
+increment at that step (queue/route included), not a precomputed constant.
+\end{enumerate}
+
+\vspace{6pt}
+\hrule
+\vspace{4pt}
+\small\textit{Everything above was read directly from
+\co{2026-11-22\_formulation\_4/baseline\_RL/code/} and \co{common/} on 27 Nov 2026. Line-level
+anchors: features in \co{rl\_f4\_env.py} (\co{static\_features}, \co{global\_features},
+\co{ev\_features}, \co{resource\_features}, \co{pair\_features}); network in \co{rl\_f4\_model.py}
+(\co{encode}, \co{ev\_logits}, \co{res\_logits}, \co{rollout}); training in \co{train\_rl\_f4.py}
+(\co{imitation\_step}, \co{train\_step}, \co{validate}, \co{main}); inference in \co{solve\_rl\_f4.py}
+(\co{solve\_instance}); costs in \co{check\_plan\_f4.py} and \co{common/f4\_params.json}.}
+
+\end{document}
