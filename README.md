@@ -10,17 +10,19 @@ on 560 benchmark instances.
 
 | You want | Go to |
 |---|---|
+| **The final report** | [`final_report/Goofers_OR_Project_2026.pdf`](final_report/Goofers_OR_Project_2026.pdf) |
 | The problem statement | [`docs/spec_problem_statement.pdf`](docs/spec_problem_statement.pdf) |
 | The model | [`formulation_4/formulation_4.pdf`](formulation_4/formulation_4.pdf) |
 | The results in one place | [`formulation_4/report/`](formulation_4/report/) and [`formulation_4/results_summary/`](formulation_4/results_summary/) |
 | The RL algorithm explained | [`docs/rl_algorithm/`](docs/rl_algorithm/) (pseudocode, system model, flowcharts) |
-| The slides | [`presentation/`](presentation/) |
+| **The final slides** | [`presentation/Goofers_OR_PPT.pdf`](presentation/Goofers_OR_PPT.pdf) |
 | Code and how to run it | [`formulation_4/README.md`](formulation_4/README.md) |
 
 ## Layout
 
 ```
 .
+├── final_report/        the course project report (PDF)
 ├── docs/                problem statement; rl_algorithm/ (pseudocode, diagrams, maths, code traceability)
 ├── dataset/             EV-Solomon instances built on Solomon (100 EVs) and Gehring-Homberger (200 EVs)
 ├── formulation_4/       the project: data, MILP and RL code, experiments E1–E10, results, reports
@@ -28,7 +30,7 @@ on 560 benchmark instances.
 │   ├── experiments/     E1 … E10            one factor at a time, MILP and/or RL
 │   ├── results_summary/                     MILP vs RL tables, rubric tables
 │   └── report/                              comprehensive reports (PDF)
-└── presentation/        Beamer deck (presentation.tex) and slides_2026-11-27/
+└── presentation/        final slides (Goofers_OR_PPT.pdf), Beamer deck (presentation.tex), slides_2026-11-27/
 ```
 
 ## Key results
